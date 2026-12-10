@@ -1,41 +1,37 @@
 # SPDX-FileCopyrightText: © 2024 Tiny Tapeout
 # SPDX-License-Identifier: Apache-2.0
 
+# SPDX-License-Identifier: Apache-2.0
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles
+from cocotb.triggers import ClockCycles, RisingEdge
 
 
 @cocotb.test()
-async def test_project(dut):
-    cocotb.pass_test()
-    dut._log.info("Start")
-
-    # Set the clock period to 10 us (100 KHz)
-    clock = Clock(dut.clk, 10, unit="us")
+async def test_vga_sync(dut):
+    clock = Clock(dut.clk, 40, unit="ns")  # ~25 MHz
     cocotb.start_soon(clock.start())
 
-    # Reset
-    dut._log.info("Reset")
     dut.ena.value = 1
-    dut.ui_in.value = 0
+    dut.ui_in.value = 0b11  # tile mode + color cycling
     dut.uio_in.value = 0
     dut.rst_n.value = 0
     await ClockCycles(dut.clk, 10)
     dut.rst_n.value = 1
 
-    dut._log.info("Test project behavior")
+    # uo_out = {hsync, B0, G0, R0, vsync, B1, G1, R1}
+    hs_seen, vs_seen, color_seen = set(), set(), False
+    for _ in range(800 * 525 + 100):  # one full frame
+        await RisingEdge(dut.clk)
+        v = dut.uo_out.value
+        if not v.is_resolvable:
+            continue
+        v = int(v)
+        hs_seen.add((v >> 7) & 1)
+        vs_seen.add((v >> 3) & 1)
+        if v & 0b01110111:
+            color_seen = True
 
-    # Set the input values you want to test
-    dut.ui_in.value = 20
-    dut.uio_in.value = 30
-
-    # Wait for one clock cycle to see the output values
-    await ClockCycles(dut.clk, 1)
-
-    # The following assersion is just an example of how to check the output values.
-    # Change it to match the actual expected output of your module:
-    assert dut.uo_out.value == 50
-
-    # Keep testing the module by changing the input values, waiting for
-    # one or more clock cycles, and asserting the expected output values.
+    assert hs_seen == {0, 1}, "hsync never toggled"
+    assert vs_seen == {0, 1}, "vsync never toggled"
+    assert color_seen, "no pixels were ever drawn"
